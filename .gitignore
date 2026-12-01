@@ -1,0 +1,46 @@
+# Virtual Environment
+.venv/
+venv/
+env/
+
+# Editor / Vim Swap Files
+*.swp
+*.swo
+*~
+
+# Python Bytecode & Cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment Variables & Secrets (API keys, etc.)
+.env
+.env.*
+*.pem
+*.key
+
+# Data, Models & Large Artifacts
+# (Uncomment 'data/' if you don't want to track raw datasets in Git)
+# data/
+*.csv
+*.parquet
+*.sqlite3
+*.db
+*.pt
+*.pth
+*.bin
+*.onnx
+*.safetensors
+
+# Logs & Temporary Files
+*.log
+logs/
+tmp/
+temp/
+
+# IDEs & OS Files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
