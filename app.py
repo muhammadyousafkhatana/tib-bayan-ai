@@ -2,7 +2,11 @@
 import streamlit as st
 from PIL import Image
 import fitz
-from io import BytesIO
+import tempfile
+import os
+
+from modules.ocr_engine import extract_text
+
 
 st.set_page_config(
     page_title="TIB BAYAAN AI",
@@ -12,9 +16,10 @@ st.set_page_config(
 
 st.title("🩺 TIB BAYAAN AI")
 st.subheader("Understand your medical documents.")
+
 st.write(
-    "Upload a medical report or prescription. "
-    "Our system will help extract and explain its contents."
+    "Upload a printed medical report "
+    "to extract its text using OCR."
 )
 
 st.divider()
@@ -24,50 +29,114 @@ uploaded_file = st.file_uploader(
     type=["png", "jpg", "jpeg", "pdf"]
 )
 
-if uploaded_file is not None:
+
+if uploaded_file:
 
     file_bytes = uploaded_file.getvalue()
 
     st.success("Document uploaded successfully!")
 
-    st.write("**File name:**", uploaded_file.name)
-    st.write("**File size:**", f"{len(file_bytes) / 1024:.2f} KB")
+    st.write("File:", uploaded_file.name)
 
-    st.subheader("Document Preview")
+    pages_to_process = []
 
-    if uploaded_file.type == "application/pdf":
+    with tempfile.TemporaryDirectory() as temp_dir:
 
-        pdf = fitz.open(
-            stream=file_bytes,
-            filetype="pdf"
-        )
+        if uploaded_file.type == "application/pdf":
 
-        st.write("Total pages:", len(pdf))
+            pdf = fitz.open(stream=file_bytes, filetype="pdf")
 
-        first_page = pdf[0]
-        pix = first_page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5))
+            st.write("Total pages:", len(pdf))
 
-        image = Image.open(BytesIO(pix.tobytes("png")))
+            for page_number, page in enumerate(pdf):
 
-        st.image(
-            image,
-            caption="First page of your medical document",
-            use_container_width=True
-        )
+                pix = page.get_pixmap(
+                    matrix=fitz.Matrix(2, 2),
+                    alpha=False
+                )
 
-    else:
+                image_path = os.path.join(
+                    temp_dir,
+                    f"page_{page_number + 1}.png"
+                )
 
-        image = Image.open(BytesIO(file_bytes))
+                pix.save(image_path)
 
-        st.image(
-            image,
-            caption="Uploaded medical document",
-            use_container_width=True
-        )
+                pages_to_process.append(image_path)
 
-    st.info(
-        "Next step: Extract text from this document using OCR."
-    )
+            st.image(
+                Image.open(pages_to_process[0]),
+                caption="First page preview",
+                use_container_width=True
+            )
 
-else:
-    st.info("Please upload a medical document to get started.")
+        else:
+
+            image_path = os.path.join(
+                temp_dir,
+                uploaded_file.name
+            )
+
+            with open(image_path, "wb") as file:
+                file.write(file_bytes)
+
+            pages_to_process.append(image_path)
+
+            st.image(
+                Image.open(image_path),
+                caption="Uploaded document",
+                use_container_width=True
+            )
+
+        st.divider()
+
+        if st.button("Extract Text Using OCR"):
+
+            all_text = []
+
+            progress = st.progress(0)
+
+            for index, page_path in enumerate(pages_to_process):
+
+                with st.spinner(
+                    f"Reading page {index + 1}..."
+                ):
+
+                    lines = extract_text(page_path)
+
+                    all_text.extend(lines)
+
+                progress.progress(
+                    (index + 1) / len(pages_to_process)
+                )
+
+            st.subheader("Extracted Medical Document Text")
+
+            if all_text:
+
+                for item in all_text:
+
+                    st.write(item["text"])
+
+                text_output = "\n".join(
+                    item["text"] for item in all_text
+                )
+
+                st.download_button(
+                    "Download Extracted Text",
+                    text_output,
+                    file_name="extracted_report.txt",
+                    mime="text/plain"
+                )
+
+            else:
+
+                st.warning(
+                    "No readable text was detected. "
+                    "Try a clearer document image."
+                )
+
+            st.caption(
+                "OCR output may contain mistakes. "
+                "Always verify medical values against the original report."
+            )
