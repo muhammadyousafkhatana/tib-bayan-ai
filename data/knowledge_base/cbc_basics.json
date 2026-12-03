@@ -1,0 +1,103 @@
+
+[
+  {
+    "id": "cbc-001",
+    "title": "What is a Complete Blood Count?",
+    "topic": "CBC overview",
+    "content": "A Complete Blood Count (CBC) is a group of blood tests that measures the number and size of different blood cells. It commonly includes red blood cells, white blood cells, platelets, hemoglobin, hematocrit and mean corpuscular volume.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-002",
+    "title": "Red Blood Cells",
+    "topic": "RBC",
+    "content": "Red blood cells carry oxygen from the lungs to the rest of the body. A CBC may include the red blood cell count and measurements related to red blood cell size and hemoglobin.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-003",
+    "title": "Hemoglobin",
+    "topic": "Hemoglobin",
+    "content": "Hemoglobin is an iron-rich protein in red blood cells. It carries oxygen from the lungs to the rest of the body. Hemoglobin is one of the measurements included in a Complete Blood Count.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-004",
+    "title": "White Blood Cells",
+    "topic": "WBC",
+    "content": "White blood cells help the body fight infections and other diseases. A CBC measures the total white blood cell count. A CBC with differential also measures different types of white blood cells.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-005",
+    "title": "Platelets",
+    "topic": "Platelet count",
+    "content": "Platelets are blood components that help blood clot and stop bleeding. Platelet count is one of the measurements that may appear in a Complete Blood Count report.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-006",
+    "title": "Hematocrit and MCV",
+    "topic": "RBC indices",
+    "content": "Hematocrit describes the fraction of blood made up of red blood cells. Mean corpuscular volume (MCV) describes the average size of red blood cells. Both are measurements included in CBC testing.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-007",
+    "title": "Why doctors order a CBC",
+    "topic": "Purpose of CBC",
+    "content": "A CBC may be part of a routine health checkup. Healthcare professionals may also use it to monitor a condition or treatment that can affect blood cell counts. The result is one part of a wider health assessment.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-008",
+    "title": "Understanding laboratory results",
+    "topic": "Lab result interpretation",
+    "content": "A test result outside a laboratory reference range does not always mean that a person has a medical condition. Healthcare professionals consider symptoms, medical history and other relevant information when understanding laboratory results.",
+    "source_title": "How to Understand Your Lab Results: MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-009",
+    "title": "Why laboratory reference ranges differ",
+    "topic": "Reference ranges",
+    "content": "Different laboratories may use different testing methods and reference ranges. To compare a result, use the reference range printed on that particular laboratory report. Results from different laboratories should not automatically be compared using the same range.",
+    "source_title": "How to Understand Your Lab Results: MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/how-to-understand-your-lab-results/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  },
+  {
+    "id": "cbc-010",
+    "title": "Factors affecting laboratory results",
+    "topic": "Result context",
+    "content": "Laboratory results can be affected by factors such as activity, medicines, menstruation and hydration. An individual laboratory result should not be interpreted in isolation.",
+    "source_title": "Complete Blood Count (CBC): MedlinePlus Medical Test",
+    "source_url": "https://medlineplus.gov/lab-tests/complete-blood-count-cbc/",
+    "source_organization": "MedlinePlus, US National Library of Medicine",
+    "review_status": "requires_clinical_review"
+  }
+]

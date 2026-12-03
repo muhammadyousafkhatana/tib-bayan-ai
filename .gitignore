@@ -44,3 +44,29 @@ temp/
 .idea/
 .DS_Store
 Thumbs.db
+
+
+
+.env
+.streamlit/secrets.toml
+__pycache__/
+.venv/
+.venv313/
+*.pyc
+
+
+.env
+.streamlit/secrets.toml
+.venv/
+.venv313/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# Generated vector index can be rebuilt
+data/index/*.faiss
+data/index/*.json
+
+# Never commit real patient documents
+data/sample_reports/*

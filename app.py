@@ -150,6 +150,7 @@ if uploaded_file:
                 if parsed_results:
 
                     validated_results = add_range_comparison(parsed_results)
+                    st.session_state["tib_validated_results"] = validated_results
 
                     st.subheader("Structured CBC Results")
 

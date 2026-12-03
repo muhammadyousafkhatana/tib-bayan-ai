@@ -1,5 +1,12 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1
 streamlit
 Pillow
 PyMuPDF
 paddlepaddle==3.2.0
 paddleocr
+numpy>=2.0,<3
+sentence-transformers==6.3.0
+faiss-cpu==1.16.0
+groq
+python-dotenv
