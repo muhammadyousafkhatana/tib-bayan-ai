@@ -1,9 +1,15 @@
-
+from modules.report_parser import parse_cbc_results
 import streamlit as st
 from PIL import Image
 import fitz
 import tempfile
 import os
+
+import csv
+import io
+import json
+
+from modules.result_validator import add_range_comparison
 
 from modules.ocr_engine import extract_text
 
@@ -114,6 +120,8 @@ if uploaded_file:
 
             if all_text:
 
+                print("all_text: \n ", all_text)
+
                 for item in all_text:
 
                     st.write(item["text"])
@@ -129,6 +137,80 @@ if uploaded_file:
                     mime="text/plain"
                 )
 
+                st.divider()
+
+                st.subheader("Structured CBC Results")
+
+                parsed_results = parse_cbc_results(all_text)
+
+                print("parsed result: \n ", parsed_results)
+                
+
+
+                if parsed_results:
+
+                    validated_results = add_range_comparison(parsed_results)
+
+                    st.subheader("Structured CBC Results")
+
+                    st.dataframe(
+                        validated_results,
+                        width="stretch",
+                        hide_index=True
+                    )
+
+                    st.info(
+                        "Comparisons use only the reference ranges printed "
+                        "on the uploaded report. They are not diagnoses."
+                    )
+
+                    # Prepare CSV export
+                    csv_buffer = io.StringIO()
+
+                    fieldnames = list(validated_results[0].keys())
+
+                    writer = csv.DictWriter(
+                        csv_buffer,
+                        fieldnames=fieldnames
+                    )
+
+                    writer.writeheader()
+                    writer.writerows(validated_results)
+
+                    # Prepare JSON export
+                    json_data = json.dumps(
+                    validated_results,
+                    indent=4,
+                    ensure_ascii=False
+                    )
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+
+                        st.download_button(
+                            "Download CSV",
+                            data=csv_buffer.getvalue(),
+                            file_name="tibbayaan_cbc_results.csv",
+                            mime="text/csv"
+                        )
+
+                    with col2:
+
+                        st.download_button(
+                        "Download JSON",
+                        data=json_data,
+                        file_name="tibbayaan_cbc_results.json",
+                        mime="application/json"
+                        )
+
+                else:
+
+                    st.warning(
+                        "No recognized CBC results were found. "
+                        "Please check the extracted OCR text."
+                    )
+
             else:
 
                 st.warning(
@@ -136,7 +218,7 @@ if uploaded_file:
                     "Try a clearer document image."
                 )
 
-            st.caption(
-                "OCR output may contain mistakes. "
-                "Always verify medical values against the original report."
-            )
+                st.caption(
+                    "OCR output may contain mistakes. "
+                    "Always verify medical values against the original report."
+                )
