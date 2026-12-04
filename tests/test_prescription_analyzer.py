@@ -9,7 +9,6 @@ from modules.prescription_analyzer import (
 
 
 class TestPrescriptionAnalyzer(unittest.TestCase):
-
     def test_matches_amoxicillin_only_when_ingredient_strength_and_form_match(self):
         rows = analyze_prescription([
             {"text": "Amoxicillin 500 mg capsule", "confidence": 0.99},
@@ -52,7 +51,6 @@ class TestPrescriptionAnalyzer(unittest.TestCase):
         ])
         self.assertIn("1-0-1 after food x 5 days", candidates[0]["directions_read_verbatim"])
 
-
     def test_supports_additional_drap_generic_formulations(self):
         cases = [
             ([{"text": "Azithromycin 250 mg tablet", "confidence": 0.99}], "azithromycin"),
@@ -62,10 +60,7 @@ class TestPrescriptionAnalyzer(unittest.TestCase):
         for ocr_items, expected_generic in cases:
             rows = analyze_prescription(ocr_items)
             self.assertEqual(len(rows), 1)
-            self.assertEqual(
-                rows[0]["Identification status"],
-                "Generic formulation reference matched",
-            )
+            self.assertEqual(rows[0]["Identification status"], "Generic formulation reference matched")
             self.assertIn(expected_generic.capitalize(), rows[0]["Medicine read from prescription"])
 
     def test_general_use_is_localized(self):
@@ -87,10 +82,15 @@ class TestPrescriptionAnalyzer(unittest.TestCase):
     def test_catalog_records_require_review_and_sources(self):
         catalog = load_medicine_catalog()
         self.assertGreaterEqual(len(catalog), 4)
+        allowed_review_states = {
+            "official_source_unreviewed",
+            "manufacturer_source_unreviewed",
+        }
         for item in catalog:
-            self.assertEqual(item["review_status"], "official_source_unreviewed")
+            self.assertIn(item["review_status"], allowed_review_states)
             self.assertTrue(item["source_url"].startswith("https://"))
             self.assertFalse(item["brand_or_registration_confirmed"])
+            self.assertTrue(item.get("clinical_review_required", True))
 
 
 if __name__ == "__main__":

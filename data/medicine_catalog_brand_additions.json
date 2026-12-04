@@ -1,0 +1,71 @@
+[
+  {
+    "id": "pk-brand-augmentin-625-tablet",
+    "product_name": "Augmentin 625 mg tablet",
+    "generic_name": "amoxicillin + clavulanic acid",
+    "brand_names": [
+      "Augmentin"
+    ],
+    "strength": "625mg",
+    "dosage_form": "tablet",
+    "composition": "Each tablet contains amoxicillin 500 mg + clavulanic acid 125 mg.",
+    "approved_uses": "A combination antibiotic used for certain bacterial infections caused by susceptible bacteria. The Pakistan product information lists selected sinus, ear, respiratory, urinary, skin and dental infections. This general information does not establish why it was prescribed to an individual.",
+    "approved_uses_ur": "یہ دو اجزاء پر مشتمل اینٹی بایوٹک ہے جو مخصوص بیکٹیریا سے ہونے والے بعض انفیکشن کے لیے استعمال ہوتی ہے۔ اس کی منظور شدہ معلومات میں بعض سائنَس، کان، سانس، پیشاب، جلد اور دانتوں کے انفیکشن شامل ہیں۔ یہ کسی خاص مریض کے لیے دوا دینے کی وجہ کی تصدیق نہیں کرتی۔",
+    "approved_uses_roman_urdu": "Yeh do ajza par mushtamil antibiotic hai jo kuch bacteria se hone wale infections ke liye istemal hoti hai. Pakistan product information mein kuch sinus, ear, respiratory, urinary, skin aur dental infections shamil hain. Yeh kisi khaas mareez ko dawa dene ki wajah confirm nahi karti.",
+    "dosage_information_policy": "Never recommend or calculate a dose. Only transcribe the prescriber's written directions. A pharmacist or prescriber must confirm the exact medicine, dose, timing and duration.",
+    "source_title": "GSK Pakistan – Augmentin Tablets and Suspension Product Information",
+    "source_url": "https://assets.gskstatic.com/pharma/GSKpro/Pakistan/Augmentin/augmentin_tablets_and_suspension_2019_pi_pakistan.pdf",
+    "source_organization": "GSK Pakistan product information",
+    "source_type": "manufacturer_product_information",
+    "supplementary_source_url": "https://www.dra.gov.pk/wp-content/uploads/2025/08/56.-Rapid-Alert-Falsified-spurious.pdf",
+    "brand_or_registration_confirmed": false,
+    "review_status": "manufacturer_source_unreviewed",
+    "clinical_review_required": true
+  },
+  {
+    "id": "pk-brand-panadol-500-tablet",
+    "product_name": "Panadol 500 mg tablet",
+    "generic_name": "paracetamol",
+    "brand_names": [
+      "Panadol"
+    ],
+    "strength": "500mg",
+    "dosage_form": "tablet",
+    "composition": "Paracetamol 500 mg per tablet.",
+    "approved_uses": "A paracetamol tablet used for temporary relief of pain and fever symptoms. The product range includes other Panadol variants with additional ingredients, so this match applies only to the plain 500 mg tablet entry and must not be used for Panadol Extra, Night, Cold & Flu or other combination products.",
+    "approved_uses_ur": "یہ پیراسیٹامول کی گولی درد اور بخار کی عارضی علامات میں آرام کے لیے استعمال ہوتی ہے۔ Panadol کی دوسری اقسام میں اضافی اجزاء ہو سکتے ہیں؛ یہ معلومات صرف سادہ 500 ملی گرام گولی کے اندراج سے متعلق ہے۔",
+    "approved_uses_roman_urdu": "Yeh paracetamol tablet dard aur bukhar ki aarzi alamat mein rahat ke liye istemal hoti hai. Panadol ki doosri variants mein mazeed ajza ho sakte hain; yeh maloomat sirf plain 500 mg tablet entry ke liye hai.",
+    "dosage_information_policy": "Never recommend or calculate a dose. Check for other paracetamol-containing medicines and refer dosing questions to a pharmacist or prescriber. Only transcribe directions written on the prescription.",
+    "source_title": "Haleon Pakistan – Panadol Product Range",
+    "source_url": "https://www.haleonhealthpartner.com/en-pk/pain-relief/brands/panadol/products/",
+    "source_organization": "Haleon Pakistan product information",
+    "source_type": "manufacturer_product_information",
+    "supplementary_source_url": "https://www.dra.gov.pk/wp-content/uploads/2022/05/Minutes-of-316th-meeting-of-Registration-Board.pdf",
+    "brand_or_registration_confirmed": false,
+    "review_status": "manufacturer_source_unreviewed",
+    "clinical_review_required": true
+  },
+  {
+    "id": "pk-brand-risek-20-capsule",
+    "product_name": "Risek 20 mg capsule",
+    "generic_name": "omeprazole",
+    "brand_names": [
+      "Risek"
+    ],
+    "strength": "20mg",
+    "dosage_form": "hard capsule",
+    "composition": "Omeprazole 20 mg per capsule.",
+    "approved_uses": "Omeprazole reduces stomach acid. The manufacturer's product information lists use for conditions including gastro-oesophageal reflux disease, gastric and duodenal ulcers, and other acid-related conditions. This does not establish why it was prescribed to an individual.",
+    "approved_uses_ur": "اومیپرازول معدے کا تیزاب کم کرتی ہے۔ کمپنی کی معلومات میں تیزابی ریفلوکس، معدے اور بارہ انگلی کے السر اور تیزاب سے متعلق بعض دوسری حالتوں کے استعمالات درج ہیں۔ یہ کسی خاص مریض کے لیے دوا تجویز کرنے کی وجہ کی تصدیق نہیں کرتی۔",
+    "approved_uses_roman_urdu": "Omeprazole pait ka acid kam karti hai. Manufacturer ki maloomat mein acid reflux, pait aur duodenum ke ulcers aur acid se mutaliq kuch doosri halaton ke uses diye gaye hain. Yeh kisi khaas mareez ko dawa dene ki wajah confirm nahi karti.",
+    "dosage_information_policy": "Never recommend or calculate a dose. Only transcribe the prescriber's written directions and refer dose questions to a pharmacist or prescriber.",
+    "source_title": "Getz Pharma – Risek Product Information",
+    "source_url": "https://getzpharma.com/product/risek/",
+    "source_organization": "Getz Pharma Pakistan product information",
+    "source_type": "manufacturer_product_information",
+    "supplementary_source_url": "https://getzpharma.com/wp-content/uploads/2016/07/Risek-Caps-Leaflet-Pakistan-1.pdf",
+    "brand_or_registration_confirmed": false,
+    "review_status": "manufacturer_source_unreviewed",
+    "clinical_review_required": true
+  }
+]
