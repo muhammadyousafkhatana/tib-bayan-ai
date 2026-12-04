@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
-import json
 import os
 import tempfile
 from pathlib import Path
 
 import streamlit as st
+
+from modules.export_formatter import make_csv, make_json, to_user_friendly_records
 
 
 # -----------------------------------------------------------------------------
@@ -135,30 +134,36 @@ def extract_uploaded_document(uploaded_file):
 
 
 def build_explanation_question(records):
+    """Create an instruction limited to the CBC values found in this upload."""
     test_names = ", ".join(
         str(item.get("Test", "")) for item in records if item.get("Test")
     )
     return (
-        "Explain this extracted CBC report to someone without medical training. "
-        "Describe what the recognized test names generally measure using only "
-        "the supplied reference passages. Summarize which numerical results are "
-        "within, below or above the reference ranges printed on this report. "
-        "Point out OCR values that need checking against the original. Do not "
-        "diagnose a disease, infer a cause, or recommend treatment or medicine. "
-        f"Recognized CBC measurements: {test_names}."
+        "Write one short paragraph explaining ONLY this uploaded CBC report. "
+        "Use the extracted test results, the reference ranges printed on this "
+        "report, and retrieved educational references relevant to these tests. "
+        "Do not discuss tests that are not listed. Do not diagnose or recommend "
+        "treatment. Keep it understandable for a person without medical training. "
+        f"Tests found in this upload: {test_names}."
     )
 
 
 def retrieve_references(records):
+    """Retrieve educational passages for tests actually detected in this upload."""
     retriever = get_retriever()
-    test_names = " ".join(
-        str(item.get("Test", "")) for item in records if item.get("Test")
-    )
+    test_names = list(dict.fromkeys(
+        str(item.get("Test", "")).strip()
+        for item in records
+        if item.get("Test")
+    ))
+    if not test_names:
+        return []
+
     query = (
-        "Complete blood count CBC educational explanation: hemoglobin, "
-        "red blood cells RBC, white blood cells WBC, platelets, hematocrit, "
-        "MCV, MCH, MCHC, RDW, differential count and laboratory reference "
-        f"intervals. {test_names}"
+        "Educational meaning and purpose of only these CBC tests present in "
+        "the uploaded report: " + "; ".join(test_names) + ". "
+        "Explain these test names and the meaning of their printed laboratory "
+        "reference ranges. Do not include unrelated CBC tests."
     )
     return retriever.search(query, top_k=5)
 
@@ -213,16 +218,6 @@ def run_full_analysis(uploaded_file, language):
     }
 
 
-def make_csv(records):
-    buffer = io.StringIO()
-    if not records:
-        return ""
-    writer = csv.DictWriter(buffer, fieldnames=list(records[0].keys()))
-    writer.writeheader()
-    writer.writerows(records)
-    return buffer.getvalue()
-
-
 def confidence_number(value):
     try:
         text = str(value).strip().replace("%", "")
@@ -230,7 +225,6 @@ def confidence_number(value):
         return score * 100 if score <= 1 else score
     except (TypeError, ValueError):
         return None
-
 
 
 def inject_styles():
@@ -326,9 +320,18 @@ def render_results(analysis):
     explanation = analysis["explanation"]
     references = analysis["references"]
 
-    within = sum(item.get("Printed-range comparison") == "Within printed range" for item in results)
-    below = sum(item.get("Printed-range comparison") == "Below printed range" for item in results)
-    above = sum(item.get("Printed-range comparison") == "Above printed range" for item in results)
+    within = sum(
+        item.get("Printed-range comparison") == "Within printed range"
+        for item in results
+    )
+    below = sum(
+        item.get("Printed-range comparison") == "Below printed range"
+        for item in results
+    )
+    above = sum(
+        item.get("Printed-range comparison") == "Above printed range"
+        for item in results
+    )
     uncertain = sum(
         (confidence_number(item.get("OCR confidence")) is None)
         or (confidence_number(item.get("OCR confidence")) < 90)
@@ -336,85 +339,110 @@ def render_results(analysis):
         for item in results
     )
 
-    st.markdown('<div class="section-kicker">Your results</div><div class="section-title">Your report at a glance</div><div class="section-copy">Here is what we could read from your uploaded report.</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="section-kicker">Your results</div>'
+        '<div class="section-title">Your report at a glance</div>'
+        '<div class="section-copy">Here is what we could read from your uploaded report.</div>',
+        unsafe_allow_html=True,
+    )
     metric_cols = st.columns(4)
     metric_cols[0].metric("Results found", len(results))
-    metric_cols[1].metric("Within printed range", within)
-    metric_cols[2].metric("Outside printed range", below + above)
+    metric_cols[1].metric("Within lab range", within)
+    metric_cols[2].metric("Outside lab range", below + above)
     metric_cols[3].metric("Need checking", uncertain)
 
-    st.markdown('<div class="soft-note">These are comparisons with the reference ranges printed on your report, not medical diagnoses. Please verify extracted values against your original document.</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="soft-note">These are comparisons with the ranges printed '
+        'by your laboratory, not medical diagnoses. Please check the extracted '
+        'values against your original report.</div>',
+        unsafe_allow_html=True,
+    )
     st.write("")
 
     if analysis.get("preview"):
         with st.expander("View original uploaded report", expanded=False):
-            st.image(analysis["preview"], caption=analysis["file_name"], width="stretch")
+            st.image(
+                analysis["preview"],
+                caption=analysis["file_name"],
+                width="stretch",
+            )
 
-    st.markdown('<div class="section-kicker">Plain-language explanation</div><div class="section-title">Let’s make sense of your report</div>', unsafe_allow_html=True)
-    with st.container(border=True):
-        st.markdown(explanation.get("simple_explanation", ""))
-        if explanation.get("report_context"):
-            st.markdown("**What this means for your report**")
-            st.write(explanation["report_context"])
-        if explanation.get("next_step"):
-            st.markdown("**A sensible next step**")
-            st.write(explanation["next_step"])
-        for caution in explanation.get("cautions", []):
-            st.warning(caution)
+    st.markdown(
+        '<div class="section-kicker">Extracted information</div>'
+        '<div class="section-title">Your CBC results</div>'
+        '<div class="section-copy">We have removed technical OCR details. '
+        'Please compare the values with your original report.</div>',
+        unsafe_allow_html=True,
+    )
 
-    st.markdown('<div class="section-kicker">Extracted information</div><div class="section-title">Check your CBC values</div><div class="section-copy">Please compare these extracted values with the original report. OCR can make mistakes.</div>', unsafe_allow_html=True)
-    st.dataframe(results, width="stretch", hide_index=True)
+    friendly_results = to_user_friendly_records(results)
+    st.dataframe(
+        friendly_results,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Test name": st.column_config.TextColumn("Test name"),
+            "Your result": st.column_config.TextColumn("Your result"),
+            "Lab's reference range": st.column_config.TextColumn(
+                "Lab's reference range"
+            ),
+            "What this means": st.column_config.TextColumn("What this means"),
+        },
+    )
 
+    csv_data = make_csv(results)
+    json_data = make_json(
+        results,
+        summary=explanation.get("summary") or explanation.get("simple_explanation", ""),
+    )
     dl1, dl2 = st.columns(2)
-    dl1.download_button("↓  Download results (CSV)", data=make_csv(results), file_name="tibbayaan_report_results.csv", mime="text/csv", width="stretch")
-    dl2.download_button("↓  Download results (JSON)", data=json.dumps(results, ensure_ascii=False, indent=2), file_name="tibbayaan_report_results.json", mime="application/json", width="stretch")
+    dl1.download_button(
+        "↓  Download easy-to-read CSV",
+        data=csv_data,
+        file_name="tibbayaan_my_report.csv",
+        mime="text/csv",
+        width="stretch",
+        help="A simple table that can be opened in Excel or other spreadsheet apps.",
+    )
+    dl2.download_button(
+        "↓  Download easy-to-read JSON",
+        data=json_data,
+        file_name="tibbayaan_my_report.json",
+        mime="application/json",
+        width="stretch",
+        help="A simple digital copy of your report results and summary.",
+    )
 
-    with st.expander("See the text extracted from your report"):
-        st.text("\\n".join(item.get("text", "") for item in analysis["ocr_items"]))
+    with st.expander("View the original text read from your report"):
+        st.text("\n".join(item.get("text", "") for item in analysis["ocr_items"]))
 
-    with st.expander("Educational sources used"):
-        st.caption("The knowledge base is limited and is awaiting clinical review.")
+    with st.expander("Educational information sources"):
+        st.caption(
+            "These sources provide general educational information. "
+            "The knowledge base is limited and requires clinical review."
+        )
         seen = set()
         for source in references:
             url = source.get("source_url", "")
             if url and url not in seen:
                 seen.add(url)
-                st.markdown(f"- [{source.get('source_title', 'Reference')}]({url})")
+                st.markdown(
+                    f"- [{source.get('source_title', 'Reference')}]({url})"
+                )
 
-    st.markdown('<div class="section-kicker">Ask a follow-up</div><div class="section-title">Still have a question?</div><div class="section-copy">Ask about a test name or a result in your report.</div>', unsafe_allow_html=True)
-    if "tib_chat_history" not in st.session_state:
-        st.session_state["tib_chat_history"] = []
-    for message in st.session_state["tib_chat_history"]:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
-
-    question = st.chat_input("For example: What does hemoglobin measure?")
-    if question:
-        st.session_state["tib_chat_history"].append({"role": "user", "content": question})
-        with st.chat_message("user"):
-            st.markdown(question)
-        try:
-            from modules.explanation_engine import generate_explanation
-            with st.chat_message("assistant"):
-                with st.spinner("Preparing an explanation…"):
-                    followup_refs = get_retriever().search(question, top_k=4)
-                    answer = generate_explanation(
-                        question=question,
-                        retrieved_passages=followup_refs,
-                        language=analysis["language"],
-                        report_results=results,
-                    )
-                answer_text = answer.get("simple_explanation", "")
-                if answer.get("report_context"):
-                    answer_text += "\\n\\n" + answer["report_context"]
-                st.markdown(answer_text)
-                for caution in answer.get("cautions", []):
-                    st.warning(caution)
-            st.session_state["tib_chat_history"].append({"role": "assistant", "content": answer_text})
-        except Exception as exc:
-            st.error(f"Could not answer that question: {exc}")
-
-    st.markdown('<div class="soft-note">Educational information only — Tib Bayan AI does not diagnose conditions or prescribe treatment. Discuss personal medical decisions with a qualified healthcare professional.</div>', unsafe_allow_html=True)
+    # The report-specific AI summary is intentionally the final result section.
+    summary = explanation.get("summary") or explanation.get("simple_explanation", "")
+    st.markdown(
+        '<div class="section-kicker">Your report, in simple words</div>'
+        '<div class="section-title">A short explanation just for this report</div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(border=True):
+        st.write(summary)
+        st.caption(
+            "Educational information only. This summary is not a diagnosis "
+            "or a substitute for advice from a qualified healthcare professional."
+        )
 
 
 # -----------------------------------------------------------------------------
