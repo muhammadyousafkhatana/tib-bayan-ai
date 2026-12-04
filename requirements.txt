@@ -1,11 +1,14 @@
+
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.14.1
+--extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
+
 streamlit
 Pillow
 PyMuPDF
+numpy>=2.0,<3
 paddlepaddle==3.2.0
 paddleocr
-numpy>=2.0,<3
+torch==2.14.1
 sentence-transformers==6.3.0
 faiss-cpu==1.16.0
 groq
