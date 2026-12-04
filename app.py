@@ -1,225 +1,518 @@
-from modules.report_parser import parse_cbc_results
-import streamlit as st
-from PIL import Image
-import fitz
-import tempfile
-import os
+from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
+import os
+import tempfile
+from pathlib import Path
 
-from modules.result_validator import add_range_comparison
+import streamlit as st
 
-from modules.ocr_engine import extract_text
 
+# -----------------------------------------------------------------------------
+# Page configuration and visual identity
+# -----------------------------------------------------------------------------
+# st.set_page_config(
+#     page_title="TIB BAYAAN AI | Understand your medical report",
+#     page_icon="🩺",
+#     layout="wide",
+#     initial_sidebar_state="collapsed",
+# )
 
 st.set_page_config(
-    page_title="TIB BAYAAN AI",
+    page_title="TIB BAYAAN AI | Understand your medical report",
     page_icon="🩺",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
-st.title("🩺 TIB BAYAAN AI")
-st.subheader("Understand your medical documents.")
-
-st.write(
-    "Upload a printed medical report "
-    "to extract its text using OCR."
+# Custom large header inside the app
+st.markdown(
+    """
+    <div style="display: flex; align-items: center; gap: 15px; padding-bottom: 20px;">
+        <span style="font-size: 60px;">🩺</span>
+        <div>
+            <h1 style="margin: 0; font-size: 48px; line-height: 1.1;">TIB BAYAAN AI</h1>
+            <p style="margin: 0; font-size: 22px; color: gray;">Understand your medical report</p>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-st.divider()
 
-uploaded_file = st.file_uploader(
-    "Upload your medical document",
-    type=["png", "jpg", "jpeg", "pdf"]
-)
+ROOT = Path(__file__).resolve().parent
+MAX_FILE_MB = 15
+MAX_PDF_PAGES = 5
 
 
-if uploaded_file:
+# -----------------------------------------------------------------------------
+# Lazy-loaded backend resources
+# -----------------------------------------------------------------------------
+@st.cache_resource(show_spinner=False)
+def get_retriever():
+    from modules.knowledge_retriever import MedicalKnowledgeRetriever
 
-    file_bytes = uploaded_file.getvalue()
+    return MedicalKnowledgeRetriever()
 
-    st.success("Document uploaded successfully!")
 
-    st.write("File:", uploaded_file.name)
+def reset_analysis():
+    st.session_state.pop("tib_analysis", None)
+    st.session_state.pop("tib_analysis_error", None)
 
-    pages_to_process = []
 
-    with tempfile.TemporaryDirectory() as temp_dir:
+def extract_uploaded_document(uploaded_file):
+    """OCR an image or up to five PDF pages using the existing OCR module."""
+    import pymupdf
 
-        if uploaded_file.type == "application/pdf":
+    from modules.ocr_engine import extract_text
 
-            pdf = fitz.open(stream=file_bytes, filetype="pdf")
+    raw_bytes = uploaded_file.getvalue()
+    suffix = Path(uploaded_file.name).suffix.lower()
+    text_items = []
+    preview_bytes = None
 
-            st.write("Total pages:", len(pdf))
+    with tempfile.TemporaryDirectory(prefix="tibbayaan_") as temp_dir:
+        image_paths = []
 
-            for page_number, page in enumerate(pdf):
+        if suffix == ".pdf":
+            pdf = pymupdf.open(stream=raw_bytes, filetype="pdf")
+            try:
+                if len(pdf) == 0:
+                    raise ValueError("The PDF does not contain any pages.")
+                if len(pdf) > MAX_PDF_PAGES:
+                    raise ValueError(
+                        f"This first version supports up to {MAX_PDF_PAGES} PDF pages. "
+                        "Please upload the pages containing your CBC results."
+                    )
 
-                pix = page.get_pixmap(
-                    matrix=fitz.Matrix(2, 2),
-                    alpha=False
-                )
+                for page_number, page in enumerate(pdf):
+                    pixmap = page.get_pixmap(
+                        matrix=pymupdf.Matrix(2, 2),
+                        alpha=False,
+                    )
+                    png_bytes = pixmap.tobytes("png")
+                    if page_number == 0:
+                        preview_bytes = png_bytes
 
-                image_path = os.path.join(
-                    temp_dir,
-                    f"page_{page_number + 1}.png"
-                )
+                    image_path = Path(temp_dir) / f"page_{page_number + 1}.png"
+                    pixmap.save(str(image_path))
+                    image_paths.append(str(image_path))
+            finally:
+                pdf.close()
 
-                pix.save(image_path)
+        elif suffix in {".png", ".jpg", ".jpeg"}:
+            from PIL import Image
 
-                pages_to_process.append(image_path)
+            image_path = Path(temp_dir) / f"uploaded{suffix}"
+            image_path.write_bytes(raw_bytes)
 
-            st.image(
-                Image.open(pages_to_process[0]),
-                caption="First page preview",
-                use_container_width=True
-            )
+            # Validate that the bytes are a decodable image before OCR.
+            with Image.open(image_path) as image:
+                image.verify()
+
+            preview_bytes = raw_bytes
+            image_paths.append(str(image_path))
 
         else:
+            raise ValueError("Please upload a JPG, PNG or PDF file.")
 
-            image_path = os.path.join(
-                temp_dir,
-                uploaded_file.name
+        for page_index, image_path in enumerate(image_paths, start=1):
+            st.write(f"Reading page {page_index} of {len(image_paths)}…")
+            page_items = extract_text(image_path)
+            if page_items:
+                text_items.extend(page_items)
+
+    if not text_items:
+        raise ValueError(
+            "We could not read any text. Try a sharper, well-lit image "
+            "with the whole report visible."
+        )
+
+    return text_items, preview_bytes
+
+
+def build_explanation_question(records):
+    test_names = ", ".join(
+        str(item.get("Test", "")) for item in records if item.get("Test")
+    )
+    return (
+        "Explain this extracted CBC report to someone without medical training. "
+        "Describe what the recognized test names generally measure using only "
+        "the supplied reference passages. Summarize which numerical results are "
+        "within, below or above the reference ranges printed on this report. "
+        "Point out OCR values that need checking against the original. Do not "
+        "diagnose a disease, infer a cause, or recommend treatment or medicine. "
+        f"Recognized CBC measurements: {test_names}."
+    )
+
+
+def retrieve_references(records):
+    retriever = get_retriever()
+    test_names = " ".join(
+        str(item.get("Test", "")) for item in records if item.get("Test")
+    )
+    query = (
+        "Complete blood count CBC educational explanation: hemoglobin, "
+        "red blood cells RBC, white blood cells WBC, platelets, hematocrit, "
+        "MCV, MCH, MCHC, RDW, differential count and laboratory reference "
+        f"intervals. {test_names}"
+    )
+    return retriever.search(query, top_k=5)
+
+
+def run_full_analysis(uploaded_file, language):
+    """One-click pipeline: OCR -> parse -> compare -> retrieve -> explain."""
+    from modules.report_parser import parse_cbc_results
+    from modules.result_validator import add_range_comparison
+    from modules.explanation_engine import generate_explanation
+
+    progress = st.progress(0, text="Preparing your report…")
+
+    text_items, preview_bytes = extract_uploaded_document(uploaded_file)
+    progress.progress(30, text="Reading the report is complete. Organizing CBC results…")
+
+    parsed = parse_cbc_results(text_items)
+    if not parsed:
+        raise ValueError(
+            "We read text from the document, but could not identify CBC results. "
+            "Please check that this is a printed CBC report."
+        )
+
+    validated = add_range_comparison(parsed)
+    progress.progress(48, text="Finding trusted educational information…")
+
+    references = retrieve_references(validated)
+    if not references:
+        raise ValueError(
+            "The report was read, but no supporting educational references "
+            "were retrieved. Please try again later."
+        )
+
+    progress.progress(68, text="Preparing your explanation…")
+
+    explanation = generate_explanation(
+        question=build_explanation_question(validated),
+        retrieved_passages=references,
+        language=language,
+        report_results=validated,
+    )
+
+    progress.progress(100, text="Your report has been processed.")
+
+    return {
+        "file_name": uploaded_file.name,
+        "language": language,
+        "preview": preview_bytes,
+        "ocr_items": text_items,
+        "results": validated,
+        "references": references,
+        "explanation": explanation,
+    }
+
+
+def make_csv(records):
+    buffer = io.StringIO()
+    if not records:
+        return ""
+    writer = csv.DictWriter(buffer, fieldnames=list(records[0].keys()))
+    writer.writeheader()
+    writer.writerows(records)
+    return buffer.getvalue()
+
+
+def confidence_number(value):
+    try:
+        text = str(value).strip().replace("%", "")
+        score = float(text)
+        return score * 100 if score <= 1 else score
+    except (TypeError, ValueError):
+        return None
+
+
+
+def inject_styles():
+    import base64
+    hero_path = ROOT / "assets" / "medical-hero.png"
+    hero_b64 = ""
+    if hero_path.exists():
+        hero_b64 = base64.b64encode(hero_path.read_bytes()).decode("ascii")
+
+    st.markdown("""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
+    :root { --ink:#183B3A; --muted:#6B7E7C; --teal:#167D72; --mint:#EAF6F2; --line:#E2ECE8; }
+    html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+    .stApp { background:#F6F9F8; color:var(--ink); }
+    [data-testid="stHeader"] { background:rgba(246,249,248,.92); }
+    [data-testid="stMainBlockContainer"] { max-width:1240px; padding-top:1.25rem; padding-bottom:4rem; }
+    #MainMenu, footer { visibility:hidden; }
+    .brandbar { display:flex; align-items:center; justify-content:space-between; padding:8px 2px 22px; }
+    .brand { display:flex; align-items:center; gap:11px; color:#173D39; font-weight:800; letter-spacing:.11em; font-size:15px; }
+    .brandmark { width:39px; height:39px; display:grid; place-items:center; border-radius:13px; color:white; background:linear-gradient(145deg,#1C9B87,#11665F); font-size:20px; box-shadow:0 7px 18px #167d7226; }
+    .navhint { color:#71827F; font-size:13px; font-weight:600; }
+    .hero { background:linear-gradient(110deg,#E9F6F1 0%,#F3FAF7 55%,#E4F2EE 100%); border:1px solid #DDEDE7; border-radius:26px; padding:34px 36px; overflow:hidden; position:relative; }
+    .eyebrow { color:#167D72; font-size:11px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; margin-bottom:13px; }
+    .hero-title { font-family:'Manrope',sans-serif; color:#153B37; font-size:clamp(30px,4vw,48px); line-height:1.12; font-weight:800; letter-spacing:-.045em; margin:0 0 14px; }
+    .hero-copy { color:#5E7771; font-size:15px; line-height:1.7; max-width:480px; margin:0 0 20px; }
+    .trustline { display:flex; flex-wrap:wrap; gap:16px; color:#4C7169; font-size:12px; font-weight:600; margin-top:18px; }
+    .trustline span:before { content:'✓'; color:#168A77; font-weight:900; margin-right:6px; }
+    .hero-image img { border-radius:19px; box-shadow:0 16px 40px #214c4220; object-fit:cover; }
+    .section-kicker { color:#168274; text-transform:uppercase; letter-spacing:.14em; font-size:10px; font-weight:800; margin-bottom:7px; }
+    .section-title { color:#183B3A; font-family:'Manrope',sans-serif; font-size:24px; font-weight:800; letter-spacing:-.035em; margin:0 0 5px; }
+    .section-copy { color:#71827F; font-size:13px; margin:0 0 17px; }
+    .step-card { background:white; border:1px solid var(--line); border-radius:17px; padding:17px 18px; min-height:112px; }
+    .step-num { display:inline-grid; place-items:center; width:27px; height:27px; border-radius:9px; background:#EAF6F2; color:#167D72; font-size:12px; font-weight:800; margin-bottom:10px; }
+    .step-title { font-size:14px; font-weight:800; color:#204440; margin-bottom:4px; }
+    .step-desc { font-size:12px; color:#7A8C88; line-height:1.5; }
+    .upload-panel { background:white; border:1px solid var(--line); border-radius:20px; padding:22px; box-shadow:0 8px 26px #1a55440a; }
+    .result-card { background:white; border:1px solid var(--line); border-radius:16px; padding:17px 18px; }
+    .result-label { color:#71827F; font-size:12px; font-weight:600; }
+    .result-value { color:#193E39; font-size:26px; font-weight:800; font-family:'Manrope',sans-serif; margin:6px 0; }
+    .result-note { font-size:11px; font-weight:700; }
+    .normal { color:#16866F; } .lowhigh { color:#B7791F; } .review { color:#64748B; }
+    .soft-note { background:#F0F7F4; border:1px solid #DDECE5; border-radius:14px; padding:13px 15px; color:#56716A; font-size:12px; line-height:1.6; }
+    div.stButton > button[kind="primary"] { background:linear-gradient(135deg,#168878,#11665F); color:white; border:0; border-radius:12px; padding:.72rem 1.2rem; font-weight:800; box-shadow:0 7px 16px #167d7224; }
+    div.stButton > button[kind="primary"]:hover { background:#105F58; border:0; color:white; }
+    div.stButton > button { border-radius:11px; }
+    [data-testid="stFileUploader"] { background:#F8FCFA; border:1.5px dashed #A8CEC0; border-radius:15px; padding:12px; }
+    [data-testid="stFileUploader"] section { border:0; }
+    [data-testid="stMetric"] { background:white; border:1px solid var(--line); border-radius:14px; padding:13px 15px; }
+    [data-testid="stMetricLabel"] { color:#71827F; }
+    [data-testid="stMetricValue"] { color:#183B3A; }
+    [data-testid="stChatMessage"] { background:white; border:1px solid var(--line); border-radius:15px; }
+    [data-testid="stExpander"] { background:white; border:1px solid var(--line); border-radius:13px; }
+    .footer-note { text-align:center; color:#84938F; font-size:11px; padding:24px 0 0; }
+    @media(max-width:700px) {
+      [data-testid="stMainBlockContainer"] { padding-left:1rem; padding-right:1rem; }
+      .hero { padding:24px 20px; border-radius:19px; }
+      .hero-title { font-size:31px; }
+      .brandbar { padding-bottom:15px; }
+      .navhint { display:none; }
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+
+# def render_brandbar():
+#     st.markdown("""
+#     <div class="brandbar">
+#       <div class="brand"><div class="brandmark">✚</div><span>TIB BAYAAN <span style="color:#168878">AI</span></span></div>
+#       <div class="navhint">CBC REPORT EXPLAINER&nbsp;&nbsp; · &nbsp;&nbsp;ENGLISH / اردو / ROMAN URDU</div>
+#     </div>
+#     """, unsafe_allow_html=True)
+
+
+def render_steps():
+    cols = st.columns(3, gap="medium")
+    steps = [
+        ("01", "Upload your report", "Choose a clear photo or PDF of your printed CBC report."),
+        ("02", "We read the results", "Our system extracts the values and compares printed ranges."),
+        ("03", "Understand it simply", "Get an easy explanation and ask follow-up questions."),
+    ]
+    for col, (num, title, desc) in zip(cols, steps):
+        with col:
+            st.markdown(
+                f'<div class="step-card"><div class="step-num">{num}</div>'
+                f'<div class="step-title">{title}</div><div class="step-desc">{desc}</div></div>',
+                unsafe_allow_html=True,
             )
 
-            with open(image_path, "wb") as file:
-                file.write(file_bytes)
 
-            pages_to_process.append(image_path)
+def render_results(analysis):
+    results = analysis["results"]
+    explanation = analysis["explanation"]
+    references = analysis["references"]
 
-            st.image(
-                Image.open(image_path),
-                caption="Uploaded document",
-                use_container_width=True
-            )
+    within = sum(item.get("Printed-range comparison") == "Within printed range" for item in results)
+    below = sum(item.get("Printed-range comparison") == "Below printed range" for item in results)
+    above = sum(item.get("Printed-range comparison") == "Above printed range" for item in results)
+    uncertain = sum(
+        (confidence_number(item.get("OCR confidence")) is None)
+        or (confidence_number(item.get("OCR confidence")) < 90)
+        or item.get("Reference range") == "Not detected"
+        for item in results
+    )
 
-        st.divider()
+    st.markdown('<div class="section-kicker">Your results</div><div class="section-title">Your report at a glance</div><div class="section-copy">Here is what we could read from your uploaded report.</div>', unsafe_allow_html=True)
+    metric_cols = st.columns(4)
+    metric_cols[0].metric("Results found", len(results))
+    metric_cols[1].metric("Within printed range", within)
+    metric_cols[2].metric("Outside printed range", below + above)
+    metric_cols[3].metric("Need checking", uncertain)
 
-        if st.button("Extract Text Using OCR"):
+    st.markdown('<div class="soft-note">These are comparisons with the reference ranges printed on your report, not medical diagnoses. Please verify extracted values against your original document.</div>', unsafe_allow_html=True)
+    st.write("")
 
-            all_text = []
+    if analysis.get("preview"):
+        with st.expander("View original uploaded report", expanded=False):
+            st.image(analysis["preview"], caption=analysis["file_name"], width="stretch")
 
-            progress = st.progress(0)
+    st.markdown('<div class="section-kicker">Plain-language explanation</div><div class="section-title">Let’s make sense of your report</div>', unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown(explanation.get("simple_explanation", ""))
+        if explanation.get("report_context"):
+            st.markdown("**What this means for your report**")
+            st.write(explanation["report_context"])
+        if explanation.get("next_step"):
+            st.markdown("**A sensible next step**")
+            st.write(explanation["next_step"])
+        for caution in explanation.get("cautions", []):
+            st.warning(caution)
 
-            for index, page_path in enumerate(pages_to_process):
+    st.markdown('<div class="section-kicker">Extracted information</div><div class="section-title">Check your CBC values</div><div class="section-copy">Please compare these extracted values with the original report. OCR can make mistakes.</div>', unsafe_allow_html=True)
+    st.dataframe(results, width="stretch", hide_index=True)
 
-                with st.spinner(
-                    f"Reading page {index + 1}..."
-                ):
+    dl1, dl2 = st.columns(2)
+    dl1.download_button("↓  Download results (CSV)", data=make_csv(results), file_name="tibbayaan_report_results.csv", mime="text/csv", width="stretch")
+    dl2.download_button("↓  Download results (JSON)", data=json.dumps(results, ensure_ascii=False, indent=2), file_name="tibbayaan_report_results.json", mime="application/json", width="stretch")
 
-                    lines = extract_text(page_path)
+    with st.expander("See the text extracted from your report"):
+        st.text("\\n".join(item.get("text", "") for item in analysis["ocr_items"]))
 
-                    all_text.extend(lines)
+    with st.expander("Educational sources used"):
+        st.caption("The knowledge base is limited and is awaiting clinical review.")
+        seen = set()
+        for source in references:
+            url = source.get("source_url", "")
+            if url and url not in seen:
+                seen.add(url)
+                st.markdown(f"- [{source.get('source_title', 'Reference')}]({url})")
 
-                progress.progress(
-                    (index + 1) / len(pages_to_process)
-                )
+    st.markdown('<div class="section-kicker">Ask a follow-up</div><div class="section-title">Still have a question?</div><div class="section-copy">Ask about a test name or a result in your report.</div>', unsafe_allow_html=True)
+    if "tib_chat_history" not in st.session_state:
+        st.session_state["tib_chat_history"] = []
+    for message in st.session_state["tib_chat_history"]:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
 
-            st.subheader("Extracted Medical Document Text")
-
-            if all_text:
-
-                print("all_text: \n ", all_text)
-
-                for item in all_text:
-
-                    st.write(item["text"])
-
-                text_output = "\n".join(
-                    item["text"] for item in all_text
-                )
-
-                st.download_button(
-                    "Download Extracted Text",
-                    text_output,
-                    file_name="extracted_report.txt",
-                    mime="text/plain"
-                )
-
-                st.divider()
-
-                st.subheader("Structured CBC Results")
-
-                parsed_results = parse_cbc_results(all_text)
-
-                print("parsed result: \n ", parsed_results)
-                
-
-
-                if parsed_results:
-
-                    validated_results = add_range_comparison(parsed_results)
-                    st.session_state["tib_validated_results"] = validated_results
-
-                    st.subheader("Structured CBC Results")
-
-                    st.dataframe(
-                        validated_results,
-                        width="stretch",
-                        hide_index=True
+    question = st.chat_input("For example: What does hemoglobin measure?")
+    if question:
+        st.session_state["tib_chat_history"].append({"role": "user", "content": question})
+        with st.chat_message("user"):
+            st.markdown(question)
+        try:
+            from modules.explanation_engine import generate_explanation
+            with st.chat_message("assistant"):
+                with st.spinner("Preparing an explanation…"):
+                    followup_refs = get_retriever().search(question, top_k=4)
+                    answer = generate_explanation(
+                        question=question,
+                        retrieved_passages=followup_refs,
+                        language=analysis["language"],
+                        report_results=results,
                     )
+                answer_text = answer.get("simple_explanation", "")
+                if answer.get("report_context"):
+                    answer_text += "\\n\\n" + answer["report_context"]
+                st.markdown(answer_text)
+                for caution in answer.get("cautions", []):
+                    st.warning(caution)
+            st.session_state["tib_chat_history"].append({"role": "assistant", "content": answer_text})
+        except Exception as exc:
+            st.error(f"Could not answer that question: {exc}")
 
-                    st.info(
-                        "Comparisons use only the reference ranges printed "
-                        "on the uploaded report. They are not diagnoses."
-                    )
+    st.markdown('<div class="soft-note">Educational information only — Tib Bayan AI does not diagnose conditions or prescribe treatment. Discuss personal medical decisions with a qualified healthcare professional.</div>', unsafe_allow_html=True)
 
-                    # Prepare CSV export
-                    csv_buffer = io.StringIO()
 
-                    fieldnames = list(validated_results[0].keys())
+# -----------------------------------------------------------------------------
+# Website-style 
+# -----------------------------------------------------------------------------
 
-                    writer = csv.DictWriter(
-                        csv_buffer,
-                        fieldnames=fieldnames
-                    )
+inject_styles()
+# render_brandbar()
 
-                    writer.writeheader()
-                    writer.writerows(validated_results)
+hero_col, image_col = st.columns([1.05, 0.95], gap="large", vertical_alignment="center")
+with hero_col:
+    st.markdown("""
+    # <div class="eyebrow">A clearer way to understand your CBC</div>
+    <div class="hero-title">Your report.<br>In words you understand.</div>
+    <div class="hero-copy">Medical reports can feel confusing. Upload your CBC report and Tib Bayan AI will help you understand the test names, values and printed reference ranges in simple language.</div>
+    <div class="trustline"><span>Simple explanations</span><span>Three languages</span><span>Easy to use</span></div>
+    """, unsafe_allow_html=True)
+with image_col:
+    hero_path = ROOT / "assets" / "medical-hero.png"
+    if hero_path.exists():
+        st.image(str(hero_path), width="stretch")
+    else:
+        st.markdown('<div class="hero"><div class="hero-title">Understand your health report with confidence.</div></div>', unsafe_allow_html=True)
 
-                    # Prepare JSON export
-                    json_data = json.dumps(
-                    validated_results,
-                    indent=4,
-                    ensure_ascii=False
-                    )
+st.write("")
+render_steps()
+st.write("")
+st.markdown('<div class="section-kicker">Get started</div><div class="section-title">Upload your CBC report</div><div class="section-copy">It takes just a few steps. You do not need to type a question to begin.</div>', unsafe_allow_html=True)
 
-                    col1, col2 = st.columns(2)
+upload_col, info_col = st.columns([1.2, 0.8], gap="large")
+with upload_col:
+    with st.container(border=True):
+        uploaded_file = st.file_uploader(
+            "Choose your CBC report",
+            type=["jpg", "jpeg", "png", "pdf"],
+            max_upload_size=MAX_FILE_MB,
+            key="tib_upload",
+            on_change=reset_analysis,
+            help=f"JPG, PNG or PDF · Maximum {MAX_FILE_MB} MB · Up to {MAX_PDF_PAGES} PDF pages",
+        )
+        language = st.selectbox("Explanation language", ["English", "Urdu", "Roman Urdu"], key="tib_language")
+        if uploaded_file is not None:
+            st.success(f"Ready to analyze: {uploaded_file.name}")
+            st.caption(f"{uploaded_file.size / 1024:.0f} KB · Your report stays in this session.")
+        consent = st.checkbox(
+            "I agree to send extracted report values to the hosted AI service to generate an explanation.",
+            key="tib_consent",
+        )
+        analyze_clicked = st.button(
+            "Analyze my report  →",
+            type="primary",
+            width="stretch",
+            disabled=(uploaded_file is None or not consent),
+        )
+        if analyze_clicked and uploaded_file is not None:
+            file_hash = hashlib.sha256(uploaded_file.getvalue()).hexdigest()
+            try:
+                with st.status("Tib Bayan AI is reading your report…", expanded=True) as status:
+                    analysis = run_full_analysis(uploaded_file, language)
+                    status.update(label="Your report is ready", state="complete", expanded=False)
+                analysis["file_hash"] = file_hash
+                st.session_state["tib_analysis"] = analysis
+                st.session_state["tib_last_hash"] = file_hash
+                st.session_state["tib_chat_history"] = []
+                st.session_state.pop("tib_analysis_error", None)
+            except Exception as exc:
+                st.session_state.pop("tib_analysis", None)
+                st.session_state["tib_analysis_error"] = str(exc)
 
-                    with col1:
+with info_col:
+    st.markdown("""
+    <div class="upload-panel">
+      <div class="section-kicker">Designed for everyone</div>
+      <div class="section-title" style="font-size:20px">No medical jargon required.</div>
+      <p style="font-size:13px;line-height:1.7;color:#6B7E7C">Tib Bayan AI is designed to make printed CBC reports easier to understand, even if you are not familiar with medical terminology.</p>
+      <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
+        <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">What you can upload</div>
+        <div style="font-size:12px;color:#71827F;line-height:1.9">✓ Printed CBC report in PDF format<br>✓ Clear photo in JPG or PNG format<br>✓ Up to 5 pages · 15 MB maximum</div>
+      </div>
+      <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
+        <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">Available languages</div>
+        <div style="font-size:12px;color:#71827F">English &nbsp; · &nbsp; اردو &nbsp; · &nbsp; Roman Urdu</div>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
 
-                        st.download_button(
-                            "Download CSV",
-                            data=csv_buffer.getvalue(),
-                            file_name="tibbayaan_cbc_results.csv",
-                            mime="text/csv"
-                        )
+if st.session_state.get("tib_analysis_error"):
+    st.error(st.session_state["tib_analysis_error"])
+    st.info("Try a clearer image of a printed CBC report. If the problem continues, share the error with the project team.")
 
-                    with col2:
+if st.session_state.get("tib_analysis"):
+    st.write("")
+    st.divider()
+    render_results(st.session_state["tib_analysis"])
 
-                        st.download_button(
-                        "Download JSON",
-                        data=json_data,
-                        file_name="tibbayaan_cbc_results.json",
-                        mime="application/json"
-                        )
-
-                else:
-
-                    st.warning(
-                        "No recognized CBC results were found. "
-                        "Please check the extracted OCR text."
-                    )
-
-            else:
-
-                st.warning(
-                    "No readable text was detected. "
-                    "Try a clearer document image."
-                )
-
-                st.caption(
-                    "OCR output may contain mistakes. "
-                    "Always verify medical values against the original report."
-                )
+st.markdown("""
+<div class="footer-note">
+  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; An educational prototype for printed CBC reports.<br>
+  It does not diagnose medical conditions, prescribe medicines or replace a qualified healthcare professional.
+</div>
+""", unsafe_allow_html=True)
