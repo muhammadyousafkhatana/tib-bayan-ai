@@ -60,6 +60,9 @@ def get_retriever():
 def reset_analysis():
     st.session_state.pop("tib_analysis", None)
     st.session_state.pop("tib_analysis_error", None)
+    st.session_state.pop("tib_chat_history", None)
+    # Consent applies to a particular upload, not to future documents.
+    st.session_state["tib_consent"] = False
 
 
 def extract_uploaded_document(uploaded_file):
@@ -180,10 +183,28 @@ def run_full_analysis(uploaded_file, language):
     progress.progress(30, text="Reading the report is complete. Organizing CBC results…")
 
     parsed = parse_cbc_results(text_items)
+    from modules.report_type_detector import detect_other_report_type
+    likely_type = detect_other_report_type(text_items)
+
+    if likely_type:
+        detail = (
+            "This document appears to include a "
+            f"{likely_type} section. " if parsed else
+            f"This document appears to be a {likely_type}. "
+        )
+        raise ValueError(
+            detail
+            + "TIB BAYAAN AI currently supports printed CBC reports only. "
+            "We have not interpreted this non-CBC section. Please upload a "
+            "CBC-only report. Support for other lab report types is planned "
+            "for a later update."
+        )
+
     if not parsed:
         raise ValueError(
-            "We read text from the document, but could not identify CBC results. "
-            "Please check that this is a printed CBC report."
+            "We could read text from this document, but could not identify a "
+            "supported CBC report. This version currently supports printed CBC "
+            "reports only. No medical interpretation was generated."
         )
 
     validated = add_range_comparison(parsed)
@@ -216,6 +237,21 @@ def run_full_analysis(uploaded_file, language):
         "references": references,
         "explanation": explanation,
     }
+
+
+def retrieve_followup_references(question, records):
+    """Search references using the question plus only test names in this report."""
+    retriever = get_retriever()
+    report_tests = ", ".join(
+        str(item.get("Test", "")).strip()
+        for item in (records or [])
+        if item.get("Test")
+    )
+    query = (
+        "Follow-up about this uploaded CBC report. Only these report tests: "
+        f"{report_tests}. User question: {question}"
+    )
+    return retriever.search(query, top_k=5)
 
 
 def confidence_number(value):
@@ -444,6 +480,91 @@ def render_results(analysis):
             "or a substitute for advice from a qualified healthcare professional."
         )
 
+    # Optional follow-ups remain tied to this specific uploaded report.
+    st.markdown(
+        '<div class="section-kicker">Optional help</div>'
+        '<div class="section-title">Have another question? (Optional)</div>'
+        '<div class="section-copy">Ask about a result or test name in this same report. '
+        'The answer will use the report above and relevant educational sources.</div>',
+        unsafe_allow_html=True,
+    )
+
+    if "tib_chat_history" not in st.session_state:
+        st.session_state["tib_chat_history"] = []
+
+    for message in st.session_state["tib_chat_history"]:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+            if message.get("sources"):
+                with st.expander("Sources for this answer"):
+                    for source in message["sources"]:
+                        st.markdown(
+                            f"- [{source.get('source_title', 'Reference')}]"
+                            f"({source.get('source_url', '')})"
+                        )
+
+    followup_question = st.chat_input(
+        "For example: What does this platelet result mean?",
+        key="tib_report_followup",
+    )
+
+    if followup_question:
+        st.session_state["tib_chat_history"].append({
+            "role": "user",
+            "content": followup_question,
+        })
+        with st.chat_message("user"):
+            st.markdown(followup_question)
+
+        try:
+            from modules.explanation_engine import generate_followup_answer
+
+            with st.chat_message("assistant"):
+                with st.spinner("Checking your report and trusted references…"):
+                    followup_refs = retrieve_followup_references(
+                        followup_question,
+                        results,
+                    )
+                    prior_history = st.session_state["tib_chat_history"][:-1]
+                    if not followup_refs:
+                        answer_text = (
+                            "I could not find enough supporting information to answer "
+                            "that question reliably from this report. Please ask about "
+                            "one of the test names or values shown above."
+                        )
+                    else:
+                        answer_text = generate_followup_answer(
+                            question=followup_question,
+                            retrieved_passages=followup_refs,
+                            language=analysis["language"],
+                            report_results=results,
+                            conversation_history=prior_history,
+                        )
+                st.markdown(answer_text)
+                if followup_refs:
+                    with st.expander("Sources for this answer"):
+                        seen_urls = set()
+                        for source in followup_refs:
+                            source_url = source.get("source_url", "")
+                            if source_url and source_url not in seen_urls:
+                                seen_urls.add(source_url)
+                                st.markdown(
+                                    f"- [{source.get('source_title', 'Reference')}]"
+                                    f"({source_url})"
+                                )
+            st.session_state["tib_chat_history"].append({
+                "role": "assistant",
+                "content": answer_text,
+                "sources": followup_refs,
+            })
+        except Exception as exc:
+            st.error(f"Could not answer that question: {exc}")
+            st.session_state["tib_chat_history"].append({
+                "role": "assistant",
+                "content": "I couldn't answer that just now. Please try again or ask about a specific result in this report.",
+                "sources": [],
+            })
+
 
 # -----------------------------------------------------------------------------
 # Website-style 
@@ -540,7 +661,9 @@ if st.session_state.get("tib_analysis"):
 
 st.markdown("""
 <div class="footer-note">
-  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; An educational prototype for printed CBC reports.<br>
-  It does not diagnose medical conditions, prescribe medicines or replace a qualified healthcare professional.
+#   <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; An educational for printed CBC reports.<br>
+
+  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp;<br>
+#   It does not diagnose medical conditions, prescribe medicines or replace a qualified healthcare professional.
 </div>
 """, unsafe_allow_html=True)
