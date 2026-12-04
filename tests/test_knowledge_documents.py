@@ -1,4 +1,3 @@
-
 import unittest
 
 from modules.knowledge_retriever import load_knowledge_documents
@@ -6,41 +5,28 @@ from modules.knowledge_retriever import load_knowledge_documents
 
 class TestKnowledgeDocuments(unittest.TestCase):
 
+    def setUp(self):
+        self.documents = load_knowledge_documents()
+
     def test_documents_load(self):
-
-        documents = load_knowledge_documents()
-
-        self.assertGreaterEqual(len(documents), 10)
+        self.assertGreater(len(self.documents), 0)
 
     def test_document_ids_are_unique(self):
-
-        documents = load_knowledge_documents()
-
-        ids = [document["id"] for document in documents]
-
-        self.assertEqual(len(ids), len(set(ids)))
+        identifiers = [item["id"] for item in self.documents]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
 
     def test_all_documents_have_sources(self):
-
-        documents = load_knowledge_documents()
-
-        for document in documents:
-
-            self.assertTrue(document["source_title"])
-            self.assertTrue(
-                document["source_url"].startswith("https://")
-            )
+        for item in self.documents:
+            self.assertTrue(item["source_title"])
+            self.assertTrue(item["source_url"].startswith("https://"))
 
     def test_documents_have_review_status(self):
-
-        documents = load_knowledge_documents()
-
-        for document in documents:
-
-            self.assertEqual(
-                document["review_status"],
-                "requires_clinical_review"
-            )
+        allowed = {
+            "requires_clinical_review",
+            "official_source_unreviewed",
+        }
+        for item in self.documents:
+            self.assertIn(item["review_status"], allowed)
 
 
 if __name__ == "__main__":

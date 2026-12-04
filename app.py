@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -61,8 +64,9 @@ def reset_analysis():
     st.session_state.pop("tib_analysis", None)
     st.session_state.pop("tib_analysis_error", None)
     st.session_state.pop("tib_chat_history", None)
-    # Consent applies to a particular upload, not to future documents.
+    # Consent applies to a particular upload/mode, not future documents.
     st.session_state["tib_consent"] = False
+    st.session_state["tib_prescription_consent"] = False
 
 
 def extract_uploaded_document(uploaded_file):
@@ -87,7 +91,7 @@ def extract_uploaded_document(uploaded_file):
                 if len(pdf) > MAX_PDF_PAGES:
                     raise ValueError(
                         f"This first version supports up to {MAX_PDF_PAGES} PDF pages. "
-                        "Please upload the pages containing your CBC results."
+                        "Please upload the pages containing the medicine names and directions, or the laboratory results you want read."
                     )
 
                 for page_number, page in enumerate(pdf):
@@ -171,8 +175,32 @@ def retrieve_references(records):
     return retriever.search(query, top_k=5)
 
 
-def run_full_analysis(uploaded_file, language):
-    """One-click pipeline: OCR -> parse -> compare -> retrieve -> explain."""
+def run_prescription_analysis(uploaded_file, language):
+    """Read a printed prescription and match only exact generic formulations."""
+    from modules.prescription_analyzer import analyze_prescription
+
+    progress = st.progress(0, text="Preparing your prescription…")
+    text_items, preview_bytes = extract_uploaded_document(uploaded_file)
+    progress.progress(55, text="Reading printed medicine names and directions…")
+
+    medicines = analyze_prescription(text_items, language=language)
+    progress.progress(100, text="Prescription reading is ready.")
+
+    return {
+        "document_type": "prescription",
+        "file_name": uploaded_file.name,
+        "language": language,
+        "preview": preview_bytes,
+        "ocr_items": text_items,
+        "medicines": medicines,
+    }
+
+
+def run_full_analysis(uploaded_file, language, document_type="CBC report"):
+    """Route one upload through the selected supported document workflow."""
+    if document_type == "Printed prescription":
+        return run_prescription_analysis(uploaded_file, language)
+
     from modules.report_parser import parse_cbc_results
     from modules.result_validator import add_range_comparison
     from modules.explanation_engine import generate_explanation
@@ -229,6 +257,7 @@ def run_full_analysis(uploaded_file, language):
     progress.progress(100, text="Your report has been processed.")
 
     return {
+        "document_type": "CBC report",
         "file_name": uploaded_file.name,
         "language": language,
         "preview": preview_bytes,
@@ -237,6 +266,124 @@ def run_full_analysis(uploaded_file, language):
         "references": references,
         "explanation": explanation,
     }
+
+
+def render_prescription_results(analysis):
+    """Display OCR transcription and exact-match official product information."""
+    medicines = analysis.get("medicines", [])
+    st.markdown(
+        '<div class="section-kicker">Prescription reading</div>'
+        '<div class="section-title">What we could read</div>'
+        '<div class="section-copy">Medicine names and directions below are OCR readings. '
+        'Please verify them against the original prescription.</div>',
+        unsafe_allow_html=True,
+    )
+
+    matched = sum(
+        item.get("Identification status") == "Generic formulation reference matched"
+        for item in medicines
+    )
+    c1, c2 = st.columns(2)
+    c1.metric("Possible medicines found", len(medicines))
+    c2.metric("Generic references matched", matched)
+
+    st.warning(
+        # "Important: TIB BAYAAN AI does not calculate, recommend or change doses. "
+        "The directions shown are only text read from the prescription. Confirm "
+        "the medicine, strength, dose, timing and duration with your pharmacist "
+        "or prescribing doctor before taking it."
+    )
+
+    if not medicines:
+        st.error(
+            "We could not confidently identify a medicine entry. This may happen "
+            "with handwriting, unclear photos or unusual abbreviations. Please "
+            "ask your pharmacist to read the prescription."
+        )
+    else:
+        for number, medicine in enumerate(medicines, start=1):
+            with st.container(border=True):
+                st.markdown(f"**Medicine {number}: {medicine['Medicine read from prescription']}**")
+                info_cols = st.columns(3)
+                info_cols[0].markdown("**Strength read**\n\n" + medicine["Strength read"])
+                info_cols[1].markdown("**Form read**\n\n" + medicine["Form read"])
+                info_cols[2].markdown("**Identification**\n\n" + medicine["Identification status"])
+
+                st.markdown("**Directions written on prescription (OCR reading)**")
+                st.write(medicine["Directions written on prescription"])
+                st.caption(medicine["Direction safety note"])
+
+                if medicine["Source URL"]:
+                    st.markdown("**What this medicine is generally used for**")
+                    st.write(medicine["General use from official information"])
+                    st.markdown(
+                        f"Official source: [{medicine['Source title']}]({medicine['Source URL']})"
+                    )
+                    st.info(medicine["Brand verification note"])
+                    st.caption(medicine.get("Clinical review note", "Please verify with a pharmacist."))
+                else:
+                    # st.warning(
+                    #     "We do not have an exact verified medicine reference for this reading. "
+                    #     "We will not guess what it is used for. Show the original pack or "
+                    #     "prescription to a pharmacist for confirmation."
+                    # )
+                    st.markdown(
+                        "[Check Pakistan's DRAP Registered Drugs Index](https://eapp.dra.gov.pk/webproductindex.php)"
+                    )
+
+    # Keep exports simple and free of OCR confidence/internal fields.
+    export_rows = []
+    for item in medicines:
+        export_rows.append({
+            "Medicine read": item["Medicine read from prescription"],
+            "Strength read": item["Strength read"],
+            "Form read": item["Form read"],
+            "Directions written on prescription": item["Directions written on prescription"],
+            "Identification": item["Identification status"],
+            "General use from official information": item["General use from official information"],
+            "Official source": item["Source URL"],
+        })
+
+    csv_buffer = io.StringIO()
+    if export_rows:
+        writer = csv.DictWriter(csv_buffer, fieldnames=list(export_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(export_rows)
+
+    json_data = json.dumps({
+        "document": "printed prescription",
+        "notice": "OCR transcription only. Confirm all medicine and dose details with a pharmacist or prescriber.",
+        "medicines": export_rows,
+    }, ensure_ascii=False, indent=2)
+
+    if export_rows:
+        d1, d2 = st.columns(2)
+        d1.download_button(
+            "↓ Download medicine details (CSV)",
+            data=csv_buffer.getvalue(),
+            file_name="tibbayaan_prescription_reading.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+        d2.download_button(
+            "↓ Download medicine details (JSON)",
+            data=json_data,
+            file_name="tibbayaan_prescription_reading.json",
+            mime="application/json",
+            width="stretch",
+        )
+
+    if analysis.get("preview"):
+        with st.expander("View the original prescription"):
+            st.image(analysis["preview"], caption=analysis["file_name"], width="stretch")
+
+    with st.expander("View text read from the prescription"):
+        st.text("\n".join(item.get("text", "") for item in analysis.get("ocr_items", [])))
+
+    st.caption(
+        "This first prescription version supports printed text only. "
+        "Handwritten prescriptions and personalized dose recommendations are not supported."
+    )
 
 
 def retrieve_followup_references(question, records):
@@ -338,9 +485,9 @@ def inject_styles():
 def render_steps():
     cols = st.columns(3, gap="medium")
     steps = [
-        ("01", "Upload your report", "Choose a clear photo or PDF of your printed CBC report."),
-        ("02", "We read the results", "Our system extracts the values and compares printed ranges."),
-        ("03", "Understand it simply", "Get an easy explanation and ask follow-up questions."),
+        ("01", "Upload your document", "Choose a clear photo or PDF of a printed CBC report or prescription."),
+        ("02", "We read the document", "We extract CBC results or visible medicine details and directions."),
+        ("03", "Understand it simply", "Get a plain-language explanation and ask follow-up questions."),
     ]
     for col, (num, title, desc) in zip(cols, steps):
         with col:
@@ -576,9 +723,9 @@ inject_styles()
 hero_col, image_col = st.columns([1.05, 0.95], gap="large", vertical_alignment="center")
 with hero_col:
     st.markdown("""
-    # <div class="eyebrow">A clearer way to understand your CBC</div>
+    # <div class="eyebrow">A clearer way to understand medical documents</div>
     <div class="hero-title">Your report.<br>In words you understand.</div>
-    <div class="hero-copy">Medical reports can feel confusing. Upload your CBC report and Tib Bayan AI will help you understand the test names, values and printed reference ranges in simple language.</div>
+    <div class="hero-copy">Medical reports can feel confusing. Upload a printed CBC report or prescription. Tib Bayan AI reads the document and explains supported information in simple language.</div>
     <div class="trustline"><span>Simple explanations</span><span>Three languages</span><span>Easy to use</span></div>
     """, unsafe_allow_html=True)
 with image_col:
@@ -591,13 +738,21 @@ with image_col:
 st.write("")
 render_steps()
 st.write("")
-st.markdown('<div class="section-kicker">Get started</div><div class="section-title">Upload your CBC report</div><div class="section-copy">It takes just a few steps. You do not need to type a question to begin.</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-kicker">Get started</div><div class="section-title">Upload a medical document</div><div class="section-copy">It takes just a few steps. You do not need to type a question to begin.</div>', unsafe_allow_html=True)
 
 upload_col, info_col = st.columns([1.2, 0.8], gap="large")
 with upload_col:
     with st.container(border=True):
+        document_type = st.radio(
+            "What are you uploading?",
+            ["CBC report", "Printed prescription"],
+            horizontal=True,
+            key="tib_document_type",
+            on_change=reset_analysis,
+        )
+        upload_label = "Choose your CBC report" if document_type == "CBC report" else "Choose your printed prescription"
         uploaded_file = st.file_uploader(
-            "Choose your CBC report",
+            upload_label,
             type=["jpg", "jpeg", "png", "pdf"],
             max_upload_size=MAX_FILE_MB,
             key="tib_upload",
@@ -606,14 +761,23 @@ with upload_col:
         )
         language = st.selectbox("Explanation language", ["English", "Urdu", "Roman Urdu"], key="tib_language")
         if uploaded_file is not None:
-            st.success(f"Ready to analyze: {uploaded_file.name}")
-            st.caption(f"{uploaded_file.size / 1024:.0f} KB · Your report stays in this session.")
-        consent = st.checkbox(
-            "I agree to send extracted report values to the hosted AI service to generate an explanation.",
-            key="tib_consent",
-        )
+            st.success(f"Ready to read: {uploaded_file.name}")
+            st.caption(f"{uploaded_file.size / 1024:.0f} KB · Processed in this session.")
+
+        if document_type == "CBC report":
+            consent = st.checkbox(
+                "I agree to send the extracted CBC results and relevant references to the hosted AI service for a short explanation.",
+                key="tib_consent",
+            )
+        else:
+            consent = st.checkbox(
+                "I understand this is an OCR reading only. I will verify every medicine name and written direction with a pharmacist or prescriber.",
+                key="tib_prescription_consent",
+            )
+
+        button_label = "Analyze my CBC report  →" if document_type == "CBC report" else "Read my prescription  →"
         analyze_clicked = st.button(
-            "Analyze my report  →",
+            button_label,
             type="primary",
             width="stretch",
             disabled=(uploaded_file is None or not consent),
@@ -621,9 +785,9 @@ with upload_col:
         if analyze_clicked and uploaded_file is not None:
             file_hash = hashlib.sha256(uploaded_file.getvalue()).hexdigest()
             try:
-                with st.status("Tib Bayan AI is reading your report…", expanded=True) as status:
-                    analysis = run_full_analysis(uploaded_file, language)
-                    status.update(label="Your report is ready", state="complete", expanded=False)
+                with st.status("Tib Bayan AI is reading your document…", expanded=True) as status:
+                    analysis = run_full_analysis(uploaded_file, language, document_type)
+                    status.update(label="Your document is ready", state="complete", expanded=False)
                 analysis["file_hash"] = file_hash
                 st.session_state["tib_analysis"] = analysis
                 st.session_state["tib_last_hash"] = file_hash
@@ -638,10 +802,14 @@ with info_col:
     <div class="upload-panel">
       <div class="section-kicker">Designed for everyone</div>
       <div class="section-title" style="font-size:20px">No medical jargon required.</div>
-      <p style="font-size:13px;line-height:1.7;color:#6B7E7C">Tib Bayan AI is designed to make printed CBC reports easier to understand, even if you are not familiar with medical terminology.</p>
+      <p style="font-size:13px;line-height:1.7;color:#6B7E7C">Tib Bayan AI helps people understand printed CBC reports and read basic information from printed prescriptions in simple language.</p>
       <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
         <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">What you can upload</div>
-        <div style="font-size:12px;color:#71827F;line-height:1.9">✓ Printed CBC report in PDF format<br>✓ Clear photo in JPG or PNG format<br>✓ Up to 5 pages · 15 MB maximum</div>
+        <div style="font-size:12px;color:#71827F;line-height:1.9">✓ Printed CBC report or prescription<br>✓ PDF, JPG or PNG<br>✓ Up to 5 pages · 15 MB maximum<br>✓ Handwriting is not supported yet</div>
+      </div>
+      <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
+        <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">Prescription support</div>
+        <div style="font-size:12px;color:#71827F;line-height:1.7">Printed prescriptions only. We show written directions as OCR text and general uses only when an exact generic, strength and form match an official reference. We never recommend a dose.</div>
       </div>
       <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
         <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">Available languages</div>
@@ -652,18 +820,20 @@ with info_col:
 
 if st.session_state.get("tib_analysis_error"):
     st.error(st.session_state["tib_analysis_error"])
-    st.info("Try a clearer image of a printed CBC report. If the problem continues, share the error with the project team.")
+    st.info("Try a clearer, well-lit image of the printed document. Handwritten prescriptions are not supported in this version.")
 
 if st.session_state.get("tib_analysis"):
     st.write("")
     st.divider()
-    render_results(st.session_state["tib_analysis"])
+    current_analysis = st.session_state["tib_analysis"]
+    if current_analysis.get("document_type") == "prescription":
+        render_prescription_results(current_analysis)
+    else:
+        render_results(current_analysis)
 
 st.markdown("""
 <div class="footer-note">
-#   <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; An educational for printed CBC reports.<br>
-
-  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp;<br>
-#   It does not diagnose medical conditions, prescribe medicines or replace a qualified healthcare professional.
+  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; An educational prototype for printed CBC reports and limited printed-prescription reading.<br>
+  It does not diagnose medical conditions, prescribe medicines or replace a qualified healthcare professional.
 </div>
 """, unsafe_allow_html=True)
