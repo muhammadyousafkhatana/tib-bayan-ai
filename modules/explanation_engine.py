@@ -10,15 +10,6 @@ from modules.privacy import sanitize_external_text
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_NAME = "openai/gpt-oss-20b"
 
-RESPONSE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "summary": {"type": "string"}
-    },
-    "required": ["summary"],
-    "additionalProperties": False,
-}
-
 SYSTEM_PROMPT = """
 You are TIB BAYAAN AI, an educational explainer for ONE uploaded CBC report.
 
@@ -50,8 +41,8 @@ STRICT REPORT-SPECIFIC RULES:
 9. English means simple everyday English. Urdu means natural Urdu script.
    Roman Urdu means natural Urdu written in Latin characters.
 
-Return only the JSON object defined by the response schema. Its summary value
-must contain exactly one paragraph.
+Return only the summary as plain text. Do not return JSON, headings, bullets,
+or markdown. The response must be exactly one short paragraph.
 """
 
 
@@ -154,23 +145,27 @@ def generate_explanation(
                 "content": json.dumps(user_payload, ensure_ascii=False),
             },
         ],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "report_summary",
-                "strict": True,
-                "schema": RESPONSE_SCHEMA,
-            },
-        },
-        max_completion_tokens=450,
+        # A single paragraph does not need JSON/schema formatting. Plain text
+        # avoids Groq's JSON constrained-decoding validation path entirely.
+        reasoning_effort="low",
+        max_completion_tokens=600,
     )
 
     content = response.choices[0].message.content
     if not content:
         raise RuntimeError("The AI returned an empty report summary.")
 
-    result = json.loads(content)
-    summary = _single_short_paragraph(result.get("summary", ""))
+    # Accept JSON as a defensive fallback if an upstream model response
+    # includes it, but request plain text so normal responses need no parsing.
+    raw_summary = content
+    try:
+        maybe_json = json.loads(content)
+        if isinstance(maybe_json, dict) and isinstance(maybe_json.get("summary"), str):
+            raw_summary = maybe_json["summary"]
+    except (json.JSONDecodeError, TypeError):
+        pass
+
+    summary = _single_short_paragraph(raw_summary)
     if not summary:
         raise ValueError("The AI did not return a usable report summary.")
 
