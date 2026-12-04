@@ -269,109 +269,130 @@ def run_full_analysis(uploaded_file, language, document_type="CBC report"):
 
 
 def render_prescription_results(analysis):
-    """Display OCR transcription and exact-match official product information."""
+    """Show an easy-to-read prescription summary, one table, and one final warning."""
     medicines = analysis.get("medicines", [])
     st.markdown(
         '<div class="section-kicker">Prescription reading</div>'
-        '<div class="section-title">What we could read</div>'
-        '<div class="section-copy">Medicine names and directions below are OCR readings. '
-        'Please verify them against the original prescription.</div>',
+        '<div class="section-title">Your prescription, explained simply</div>'
+        '<div class="section-copy">We have listed the medicine details that could be read and matched. '
+        'Possible meanings of common printed short forms are shown for understanding.</div>',
         unsafe_allow_html=True,
     )
 
     matched = sum(
-        item.get("Identification status") == "Generic formulation reference matched"
+        item.get("Identification status") in {
+            "Exact product/formulation reference matched",
+            "Generic formulation reference matched",
+        }
         for item in medicines
     )
-    c1, c2 = st.columns(2)
-    c1.metric("Possible medicines found", len(medicines))
-    c2.metric("Generic references matched", matched)
-
-    st.warning(
-        # "Important: TIB BAYAAN AI does not calculate, recommend or change doses. "
-        "The directions shown are only text read from the prescription. Confirm "
-        "the medicine, strength, dose, timing and duration with your pharmacist "
-        "or prescribing doctor before taking it."
-    )
-
-    if not medicines:
-        st.error(
-            "We could not confidently identify a medicine entry. This may happen "
-            "with handwriting, unclear photos or unusual abbreviations. Please "
-            "ask your pharmacist to read the prescription."
+    unmatched = max(0, len(medicines) - matched)
+    if medicines:
+        summary = (
+            f"We read {len(medicines)} possible medicine entr{'y' if len(medicines) == 1 else 'ies'} "
+            f"from this prescription. {matched} had an exact match in the available medicine references, "
+            f"and {unmatched} need a pharmacist or prescriber to confirm. "
+            "The table below shows what was read, possible shorthand meanings and official product information "
+            "when an exact match was available."
         )
     else:
-        for number, medicine in enumerate(medicines, start=1):
-            with st.container(border=True):
-                st.markdown(f"**Medicine {number}: {medicine['Medicine read from prescription']}**")
-                info_cols = st.columns(3)
-                info_cols[0].markdown("**Strength read**\n\n" + medicine["Strength read"])
-                info_cols[1].markdown("**Form read**\n\n" + medicine["Form read"])
-                info_cols[2].markdown("**Identification**\n\n" + medicine["Identification status"])
+        summary = (
+            "We could not separate any medicine entry confidently from this document. "
+            "Try a clearer, well-lit photo of a printed prescription, or ask a pharmacist to read it."
+        )
 
-                st.markdown("**Directions written on prescription (OCR reading)**")
-                st.write(medicine["Directions written on prescription"])
-                st.caption(medicine["Direction safety note"])
+    with st.container(border=True):
+        st.markdown("**Prescription summary**")
+        st.write(summary)
 
-                if medicine["Source URL"]:
-                    st.markdown("**What this medicine is generally used for**")
-                    st.write(medicine["General use from official information"])
-                    st.markdown(
-                        f"Official source: [{medicine['Source title']}]({medicine['Source URL']})"
-                    )
-                    st.info(medicine["Brand verification note"])
-                    st.caption(medicine.get("Clinical review note", "Please verify with a pharmacist."))
-                else:
-                    # st.warning(
-                    #     "We do not have an exact verified medicine reference for this reading. "
-                    #     "We will not guess what it is used for. Show the original pack or "
-                    #     "prescription to a pharmacist for confirmation."
-                    # )
-                    st.markdown(
-                        "[Check Pakistan's DRAP Registered Drugs Index](https://eapp.dra.gov.pk/webproductindex.php)"
-                    )
+    if medicines:
+        display_rows = []
+        for item in medicines:
+            medicine_name = item.get("Medicine read from prescription", "Medicine not confidently read")
+            strength = item.get("Strength read", "")
+            form = item.get("Form read", "")
+            medicine_label = " ".join(
+                part for part in [medicine_name, strength, form] 
+                if part and part != "Not confidently read"
+            )
+            directions = item.get("Directions written on prescription", "Not confidently read")
+            shorthand = item.get("Possible meaning of short forms", "No common short form detected")
+            if shorthand == "No recognized common short forms found.":
+                shorthand = "No common short form detected"
 
-    # Keep exports simple and free of OCR confidence/internal fields.
-    export_rows = []
-    for item in medicines:
-        export_rows.append({
-            "Medicine read": item["Medicine read from prescription"],
-            "Strength read": item["Strength read"],
-            "Form read": item["Form read"],
-            "Directions written on prescription": item["Directions written on prescription"],
-            "Identification": item["Identification status"],
-            "General use from official information": item["General use from official information"],
-            "Official source": item["Source URL"],
-        })
+            display_rows.append({
+                "Medicine": medicine_label,
+                "What it is generally used for": item.get(
+                    "General use from official information",
+                    "No matching official product information was found. Ask a pharmacist to confirm."
+                ),
+                "Directions written by doctor": directions,
+                "Short forms in simple words": shorthand,
+            })
 
-    csv_buffer = io.StringIO()
-    if export_rows:
+        st.markdown(
+            '<div class="section-kicker">Medicine details</div>'
+            '<div class="section-title">What each medicine entry says</div>'
+            '<div class="section-copy">Only medicines we could separate from the uploaded prescription are shown. Read the directions against the original prescription.</div>',
+            unsafe_allow_html=True,
+        )
+        st.dataframe(
+            display_rows,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Medicine": st.column_config.TextColumn("Medicine", width="medium"),
+                "What it is generally used for": st.column_config.TextColumn("What it is generally used for", width="large"),
+                "Directions written by doctor": st.column_config.TextColumn("Directions written by doctor", width="large"),
+                "Short forms in simple words": st.column_config.TextColumn("Short forms in simple words", width="large"),
+            },
+        )
+
+        # Download only the four patient-facing columns shown above.
+        export_rows = display_rows
+        csv_buffer = io.StringIO()
         writer = csv.DictWriter(csv_buffer, fieldnames=list(export_rows[0].keys()))
         writer.writeheader()
         writer.writerows(export_rows)
+        json_data = json.dumps({
+            "document": "printed prescription",
+            "summary": summary,
+            "medicines": export_rows,
+        }, ensure_ascii=False, indent=2)
 
-    json_data = json.dumps({
-        "document": "printed prescription",
-        "notice": "OCR transcription only. Confirm all medicine and dose details with a pharmacist or prescriber.",
-        "medicines": export_rows,
-    }, ensure_ascii=False, indent=2)
-
-    if export_rows:
-        d1, d2 = st.columns(2)
-        d1.download_button(
-            "↓ Download medicine details (CSV)",
+        dl1, dl2 = st.columns(2)
+        dl1.download_button(
+            "↓ Download medicine summary (CSV)",
             data=csv_buffer.getvalue(),
-            file_name="tibbayaan_prescription_reading.csv",
+            file_name="tibbayaan_prescription_summary.csv",
             mime="text/csv",
             width="stretch",
+            help="A simple table of the medicine details read from this prescription.",
         )
-        d2.download_button(
-            "↓ Download medicine details (JSON)",
+        dl2.download_button(
+            "↓ Download medicine summary (JSON)",
             data=json_data,
-            file_name="tibbayaan_prescription_reading.json",
+            file_name="tibbayaan_prescription_summary.json",
             mime="application/json",
             width="stretch",
         )
+
+        source_links = []
+        seen_sources = set()
+        for item in medicines:
+            url = item.get("Source URL", "")
+            if url and url not in seen_sources:
+                source_links.append((item.get("Source title", "DRAP product information"), url))
+                seen_sources.add(url)
+        with st.expander("Official medicine information sources"):
+            if source_links:
+                for title, url in source_links:
+                    st.markdown(f"- [{title}]({url})")
+            else:
+                st.write("No exact product leaflet was matched in the local catalogue.")
+            st.markdown(
+                "[Search the DRAP Registered Drugs Index](https://eapp.dra.gov.pk/WebProductIndex.php)"
+            )
 
     if analysis.get("preview"):
         with st.expander("View the original prescription"):
@@ -380,11 +401,14 @@ def render_prescription_results(analysis):
     with st.expander("View text read from the prescription"):
         st.text("\n".join(item.get("text", "") for item in analysis.get("ocr_items", [])))
 
-    st.caption(
-        "This first prescription version supports printed text only. "
-        "Handwritten prescriptions and personalized dose recommendations are not supported."
+    # Exactly one medical-safety warning, placed at the end of this section.
+    st.warning(
+        "Please confirm every medicine name, strength, dosage form and written direction "
+        "with your pharmacist or prescribing doctor before using the medicine. Short-form "
+        "meanings are possibilities only; abbreviations can be ambiguous. This app does not "
+        "calculate, recommend or change doses. The current OCR works with printed text; "
+        "handwritten prescriptions are not reliably supported."
     )
-
 
 def retrieve_followup_references(question, records):
     """Search references using the question plus only test names in this report."""
@@ -622,10 +646,10 @@ def render_results(analysis):
     )
     with st.container(border=True):
         st.write(summary)
-        st.caption(
-            "Educational information only. This summary is not a diagnosis "
-            "or a substitute for advice from a qualified healthcare professional."
-        )
+        # st.caption(
+        #     "Educational information only. This summary is not a diagnosis "
+        #     "or a substitute for advice from a qualified healthcare professional."
+        # )
 
     # Optional follow-ups remain tied to this specific uploaded report.
     st.markdown(
@@ -809,7 +833,7 @@ with info_col:
       </div>
       <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
         <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">Prescription support</div>
-        <div style="font-size:12px;color:#71827F;line-height:1.7">Printed prescriptions only. We show written directions as OCR text and general uses only when an exact generic, strength and form match an official reference. We never recommend a dose.</div>
+        <div style="font-size:12px;color:#71827F;line-height:1.7">Printed prescriptions only. We show medicine details, possible meanings of common short forms, and official product information when an exact match is available. Dose instructions are never invented or changed.</div>
       </div>
       <div style="border-top:1px solid #E7EFEB;padding-top:13px;margin-top:13px">
         <div style="font-weight:800;color:#214640;font-size:13px;margin-bottom:7px">Available languages</div>
@@ -833,7 +857,7 @@ if st.session_state.get("tib_analysis"):
 
 st.markdown("""
 <div class="footer-note">
-  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; An educational prototype for printed CBC reports and limited printed-prescription reading.<br>
+  <b style="color:#55756C">TIB BAYAAN AI</b> &nbsp; · &nbsp; is for printed CBC reports and limited printed-prescription reading.<br>
   It does not diagnose medical conditions, prescribe medicines or replace a qualified healthcare professional.
 </div>
 """, unsafe_allow_html=True)
