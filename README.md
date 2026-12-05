@@ -133,3 +133,4 @@ Do not use real patient documents for demonstrations without appropriate authori
 - Better multilingual evaluation
 - Pakistani prescription handwriting beta
 - Flutter mobile application
+<img width="1180" height="1599" alt="Screenshot From 2026-12-05 16-17-27" src="https://github.com/user-attachments/assets/a8e14be9-9d30-49ac-a663-2ddc32ddc769" />
